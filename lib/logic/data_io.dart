@@ -2,53 +2,48 @@
 library;
 
 import 'dart:convert';
-import 'dart:io' show File;
+import 'dart:io' show File, Platform;
 
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/foundation.dart' show kIsWeb, defaultTargetPlatform, TargetPlatform;
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:share_plus/share_plus.dart';
 
 /// 导出 JSON 字符串到文件
+///
+/// - 桌面端 / Web：使用系统保存对话框（Web 自动变为浏览器下载）
+/// - 移动端：唤起系统分享面板，可保存到文件 / 云盘
 Future<void> exportData(String fileName, String jsonStr) async {
-  final isDesktop = !kIsWeb &&
-      (defaultTargetPlatform == TargetPlatform.windows ||
-          defaultTargetPlatform == TargetPlatform.linux ||
-          defaultTargetPlatform == TargetPlatform.macOS);
+  final bytes = utf8.encode(jsonStr);
 
-  if (isDesktop) {
-    // 桌面端：保存对话框
-    final savePath = await FilePicker.platform.saveFile(
-      dialogTitle: '导出备份数据',
-      fileName: fileName,
-      type: FileType.custom,
-      allowedExtensions: ['json'],
+  final isMobile = !kIsWeb && (Platform.isAndroid || Platform.isIOS);
+  if (isMobile) {
+    final xfile = XFile.fromData(bytes, mimeType: 'application/json', name: fileName);
+    await SharePlus.instance.share(
+      ShareParams(files: [xfile], subject: '牌簿数据备份'),
     );
-    if (savePath != null) {
-      await File(savePath).writeAsString(jsonStr, flush: true);
-    }
     return;
   }
 
-  // 移动端 / Web：分享面板（Web 会自动回退为浏览器下载）
-  final bytes = utf8.encode(jsonStr);
-  final xfile = XFile.fromData(
-    bytes,
+  // 桌面端 / Web：保存对话框（Web 上 file_picker 13 会触发浏览器下载）
+  await FilePicker.saveFile(
+    fileName: fileName,
+    bytes: bytes,
+    dialogTitle: '导出备份数据',
     mimeType: 'application/json',
-    name: fileName,
   );
-  await Share.shareXFiles([xfile], subject: '牌簿数据备份');
 }
 
 /// 导入 JSON 备份文件，返回文件内容字符串
 Future<String?> importBackupFile() async {
-  final result = await FilePicker.platform.pickFiles(
+  final files = await FilePicker.pickFiles(
+    dialogTitle: '选择备份文件',
     type: FileType.custom,
     allowedExtensions: ['json'],
-    withData: true,
   );
-  if (result == null || result.files.isEmpty) return null;
-  final file = result.files.first;
-  if (file.bytes != null) return utf8.decode(file.bytes!);
-  if (file.path != null) return await File(file.path!).readAsString();
-  return null;
+  if (files.isEmpty) return null;
+  final file = files.first;
+  final path = file.path;
+  if (path != null) return await File(path).readAsString();
+  // Web / 无本地路径：读取字节
+  return utf8.decode(await file.readAsBytes());
 }

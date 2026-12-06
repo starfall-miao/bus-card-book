@@ -108,11 +108,12 @@ jobs:
 
       - name: Package IPA
         run: |
-          cd build/ios/iphoneos
+          cd "$GITHUB_WORKSPACE/build/ios/iphoneos"
+          rm -rf Payload
           mkdir Payload
           cp -r Runner.app Payload/
-          zip -r ../../../../BusCardBook-ios-arm64.ipa Payload
-          cd ../../../..
+          zip -r -q "$GITHUB_WORKSPACE/BusCardBook-ios-arm64.ipa" Payload
+          cd "$GITHUB_WORKSPACE"
           ls -la BusCardBook-ios-arm64.ipa
 
       - name: Upload iOS artifact
@@ -144,20 +145,18 @@ jobs:
 
       - name: Package macOS arm64
         run: |
-          cd build/macos/Build/Products/Release
-          zip -r -y ../../../../../BusCardBook-macos-arm64.zip bus_card_book.app
-          cd ../../../..
-          mv BusCardBook-macos-arm64.zip "$GITHUB_WORKSPACE/"
+          cd "$GITHUB_WORKSPACE/build/macos/Build/Products/Release"
+          zip -r -q -y "$GITHUB_WORKSPACE/BusCardBook-macos-arm64.zip" bus_card_book.app
 
       - name: Build macOS x86_64
         run: flutter build macos --release --target-platform darwin-x64
 
       - name: Package macOS x86_64
         run: |
-          cd build/macos/Build/Products/Release
-          zip -r -y ../../../../../BusCardBook-macos-x86_64.zip bus_card_book.app
-          cd ../../../..
-          mv BusCardBook-macos-x86_64.zip "$GITHUB_WORKSPACE/"
+          cd "$GITHUB_WORKSPACE/build/macos/Build/Products/Release"
+          zip -r -q -y "$GITHUB_WORKSPACE/BusCardBook-macos-x86_64.zip" bus_card_book.app
+          cd "$GITHUB_WORKSPACE"
+          ls -la BusCardBook-macos-*.zip
 
       - name: Upload macOS artifacts
         uses: actions/upload-artifact@v4
@@ -234,10 +233,10 @@ jobs:
 
       - name: Package Linux ${{ matrix.arch }}
         run: |
-          cd build/linux/${{ matrix.arch }}/release/bundle
-          tar -czf ../../../../../BusCardBook-linux-${{ matrix.arch }}.tar.gz .
-          cd ../../../..
-          mv BusCardBook-linux-${{ matrix.arch }}.tar.gz "$GITHUB_WORKSPACE/"
+          cd "$GITHUB_WORKSPACE/build/linux/${{ matrix.arch }}/release/bundle"
+          tar -czf "$GITHUB_WORKSPACE/BusCardBook-linux-${{ matrix.arch }}.tar.gz" .
+          cd "$GITHUB_WORKSPACE"
+          ls -la BusCardBook-linux-${{ matrix.arch }}.tar.gz
 
       - name: Upload Linux artifact
         uses: actions/upload-artifact@v4
