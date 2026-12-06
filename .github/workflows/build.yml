@@ -92,9 +92,7 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD || 'changeit' }}
           ANDROID_KEY_ALIAS: upload
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || 'changeit' }}
-        run: flutter build apk --release --split-per-abi \
-          --build-name "${{ steps.meta.outputs.version }}" \
-          --build-number "1000${{ github.run_number }}"
+        run: flutter build apk --release --split-per-abi --build-name "${{ steps.meta.outputs.version }}" --build-number "1000${{ github.run_number }}"
 
       - name: Build App Bundle
         env:
@@ -102,9 +100,7 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD || 'changeit' }}
           ANDROID_KEY_ALIAS: upload
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || 'changeit' }}
-        run: flutter build appbundle --release \
-          --build-name "${{ steps.meta.outputs.version }}" \
-          --build-number "1000${{ github.run_number }}"
+        run: flutter build appbundle --release --build-name "${{ steps.meta.outputs.version }}" --build-number "1000${{ github.run_number }}"
 
       - name: Stage per-ABI APKs
         run: |
