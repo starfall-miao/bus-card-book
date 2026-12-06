@@ -123,9 +123,11 @@ jobs:
           path: BusCardBook-ios-arm64.ipa
           if-no-files-found: error
 
-  # ---------------- macOS：按 CPU 架构拆分 ----------------
+  # ---------------- macOS：arm64（GitHub macos runner 为 Apple Silicon） ----------------
+  # 注：新版 Flutter 的 `flutter build macos` 已移除 --target-platform，
+  # 只构建 runner 原生架构（arm64）；x86_64 Mac 可通过 Rosetta 2 运行。
   macos:
-    name: macOS (arm64 + x86_64)
+    name: macOS (arm64)
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -140,29 +142,21 @@ jobs:
       - name: Pub get
         run: flutter pub get
 
-      - name: Build macOS arm64
+      - name: Build macOS
         run: flutter build macos --release
 
-      - name: Package macOS arm64
+      - name: Package macOS
         run: |
           cd "$GITHUB_WORKSPACE/build/macos/Build/Products/Release"
           zip -r -q -y "$GITHUB_WORKSPACE/BusCardBook-macos-arm64.zip" bus_card_book.app
-
-      - name: Build macOS x86_64
-        run: flutter build macos --release --target-platform darwin-x64
-
-      - name: Package macOS x86_64
-        run: |
-          cd "$GITHUB_WORKSPACE/build/macos/Build/Products/Release"
-          zip -r -q -y "$GITHUB_WORKSPACE/BusCardBook-macos-x86_64.zip" bus_card_book.app
           cd "$GITHUB_WORKSPACE"
-          ls -la BusCardBook-macos-*.zip
+          ls -la BusCardBook-macos-arm64.zip
 
-      - name: Upload macOS artifacts
+      - name: Upload macOS artifact
         uses: actions/upload-artifact@v4
         with:
-          name: macos-splits
-          path: BusCardBook-macos-*.zip
+          name: macos-arm64
+          path: BusCardBook-macos-arm64.zip
           if-no-files-found: error
 
   # ---------------- Windows：x64（Flutter 对 windows-arm64 支持尚不完整，输出目录固定为 x64） ----------------
@@ -198,18 +192,12 @@ jobs:
           path: BusCardBook-windows-x64.zip
           if-no-files-found: error
 
-  # ---------------- Linux：按 CPU 架构拆分 ----------------
+  # ---------------- Linux：x64 ----------------
+  # 注：GitHub 托管的 ubuntu runner 为 x64，Flutter 不支持 x64→arm64 交叉编译，
+  # 故仅构建 linux-x64（arm64 需自建 arm64 runner 或用 QEMU，暂不启用）。
   linux:
-    name: Linux (x64 + arm64)
+    name: Linux (x64)
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: x64
-            target: linux-x64
-          - arch: arm64
-            target: linux-arm64
     steps:
       - uses: actions/checkout@v4
 
@@ -228,21 +216,21 @@ jobs:
       - name: Pub get
         run: flutter pub get
 
-      - name: Build Linux ${{ matrix.arch }}
-        run: flutter build linux --release --target-platform ${{ matrix.target }}
+      - name: Build Linux x64
+        run: flutter build linux --release
 
-      - name: Package Linux ${{ matrix.arch }}
+      - name: Package Linux x64
         run: |
-          cd "$GITHUB_WORKSPACE/build/linux/${{ matrix.arch }}/release/bundle"
-          tar -czf "$GITHUB_WORKSPACE/BusCardBook-linux-${{ matrix.arch }}.tar.gz" .
+          cd "$GITHUB_WORKSPACE/build/linux/x64/release/bundle"
+          tar -czf "$GITHUB_WORKSPACE/BusCardBook-linux-x64.tar.gz" .
           cd "$GITHUB_WORKSPACE"
-          ls -la BusCardBook-linux-${{ matrix.arch }}.tar.gz
+          ls -la BusCardBook-linux-x64.tar.gz
 
       - name: Upload Linux artifact
         uses: actions/upload-artifact@v4
         with:
-          name: linux-${{ matrix.arch }}
-          path: BusCardBook-linux-${{ matrix.arch }}.tar.gz
+          name: linux-x64
+          path: BusCardBook-linux-x64.tar.gz
           if-no-files-found: error
 
   # ---------------- Web ----------------

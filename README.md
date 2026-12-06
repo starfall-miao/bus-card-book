@@ -18,9 +18,9 @@
 |------|------|------|
 | Android | 分 ABI APK（arm64-v8a / armeabi-v7a / x86_64）+ AAB | 真正按 CPU 架构拆分 |
 | iOS | `.ipa`（arm64，未签名） | iOS 仅 arm64，无可拆 |
-| macOS | `.zip`（arm64 + x86_64 两份） | 按 CPU 架构拆分 |
+| macOS | `.zip`（arm64） | GitHub runner 为 Apple Silicon；x86_64 Mac 可用 Rosetta 2 运行 |
 | Windows | `.zip`（x64） | Flutter 对 windows-arm64 支持尚不完整 |
-| Linux | `.tar.gz`（x64 + arm64 两份） | 按 CPU 架构拆分 |
+| Linux | `.tar.gz`（x64） | GitHub runner 为 x64，Flutter 不支持 x64→arm64 交叉编译 |
 | Web | 静态站点 `.zip` | 可部署到任意静态托管 |
 
 ## 🚀 本地构建
