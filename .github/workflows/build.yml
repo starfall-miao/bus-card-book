@@ -1,0 +1,305 @@
+name: Build Multi-Platform
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FLUTTER_VERSION: '3.47.9'
+
+jobs:
+  # ---------------- Android：按 ABI 拆分 APK ----------------
+  android:
+    name: Android (split ABI)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Pub get
+        run: flutter pub get
+
+      - name: Analyze
+        run: dart analyze
+
+      - name: Test
+        run: flutter test
+
+      - name: Generate release keystore
+        run: |
+          keytool -genkeypair -v \
+            -keystore android/upload-keystore.jks \
+            -alias upload -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass "${{ secrets.ANDROID_KEYSTORE_PASSWORD || 'changeit' }}" \
+            -keypass "${{ secrets.ANDROID_KEY_PASSWORD || 'changeit' }}" \
+            -dname "CN=BusCardBook, OU=Dev, O=Starfall, L=Guangzhou, ST=GD, C=CN"
+
+      - name: Build split APKs (arm64 / armeabi-v7a / x86_64)
+        env:
+          ANDROID_KEYSTORE_FILE: ${{ github.workspace }}/android/upload-keystore.jks
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD || 'changeit' }}
+          ANDROID_KEY_ALIAS: upload
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || 'changeit' }}
+        run: flutter build apk --release --split-per-abi
+
+      - name: Build App Bundle
+        env:
+          ANDROID_KEYSTORE_FILE: ${{ github.workspace }}/android/upload-keystore.jks
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD || 'changeit' }}
+          ANDROID_KEY_ALIAS: upload
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || 'changeit' }}
+        run: flutter build appbundle --release
+
+      - name: Rename artifacts
+        run: |
+          mkdir -p dist
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk     dist/BusCardBook-arm64-v8a.apk
+          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk  dist/BusCardBook-armeabi-v7a.apk
+          cp build/app/outputs/flutter-apk/app-x86_64-release.apk       dist/BusCardBook-x86_64.apk
+          cp build/app/outputs/bundle/release/app-release.aab           dist/BusCardBook-bundle.aab
+          ls -la dist
+
+      - name: Upload APK artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-split-apk
+          path: dist/*
+          if-no-files-found: error
+
+  # ---------------- iOS ----------------
+  ios:
+    name: iOS (arm64)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Pub get
+        run: flutter pub get
+
+      - name: Build iOS (no codesign)
+        run: flutter build ios --release --no-codesign
+
+      - name: Package IPA
+        run: |
+          cd build/ios/iphoneos
+          mkdir Payload
+          cp -r Runner.app Payload/
+          zip -r ../../../../BusCardBook-ios-arm64.ipa Payload
+          cd ../../../..
+          ls -la BusCardBook-ios-arm64.ipa
+
+      - name: Upload iOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-arm64
+          path: BusCardBook-ios-arm64.ipa
+          if-no-files-found: error
+
+  # ---------------- macOS：按 CPU 架构拆分 ----------------
+  macos:
+    name: macOS (arm64 + x86_64)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Pub get
+        run: flutter pub get
+
+      - name: Build macOS arm64
+        run: flutter build macos --release
+
+      - name: Package macOS arm64
+        run: |
+          cd build/macos/Build/Products/Release
+          zip -r -y ../../../../../BusCardBook-macos-arm64.zip bus_card_book.app
+          cd ../../../..
+          mv BusCardBook-macos-arm64.zip "$GITHUB_WORKSPACE/"
+
+      - name: Build macOS x86_64
+        run: flutter build macos --release --target-platform darwin-x64
+
+      - name: Package macOS x86_64
+        run: |
+          cd build/macos/Build/Products/Release
+          zip -r -y ../../../../../BusCardBook-macos-x86_64.zip bus_card_book.app
+          cd ../../../..
+          mv BusCardBook-macos-x86_64.zip "$GITHUB_WORKSPACE/"
+
+      - name: Upload macOS artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-splits
+          path: BusCardBook-macos-*.zip
+          if-no-files-found: error
+
+  # ---------------- Windows：x64（Flutter 对 windows-arm64 支持尚不完整，输出目录固定为 x64） ----------------
+  windows:
+    name: Windows (x64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Pub get
+        run: flutter pub get
+
+      - name: Build Windows x64
+        run: flutter build windows --release
+
+      - name: Package Windows x64
+        shell: pwsh
+        run: |
+          Compress-Archive -Path "build/windows/x64/runner/Release/*" -DestinationPath "BusCardBook-windows-x64.zip"
+          Get-Item "BusCardBook-windows-x64.zip"
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: BusCardBook-windows-x64.zip
+          if-no-files-found: error
+
+  # ---------------- Linux：按 CPU 架构拆分 ----------------
+  linux:
+    name: Linux (x64 + arm64)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            target: linux-x64
+          - arch: arm64
+            target: linux-arm64
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Install Linux build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev
+
+      - name: Pub get
+        run: flutter pub get
+
+      - name: Build Linux ${{ matrix.arch }}
+        run: flutter build linux --release --target-platform ${{ matrix.target }}
+
+      - name: Package Linux ${{ matrix.arch }}
+        run: |
+          cd build/linux/${{ matrix.arch }}/release/bundle
+          tar -czf ../../../../../BusCardBook-linux-${{ matrix.arch }}.tar.gz .
+          cd ../../../..
+          mv BusCardBook-linux-${{ matrix.arch }}.tar.gz "$GITHUB_WORKSPACE/"
+
+      - name: Upload Linux artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ matrix.arch }}
+          path: BusCardBook-linux-${{ matrix.arch }}.tar.gz
+          if-no-files-found: error
+
+  # ---------------- Web ----------------
+  web:
+    name: Web
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Pub get
+        run: flutter pub get
+
+      - name: Build Web
+        run: flutter build web --release
+
+      - name: Package Web
+        run: |
+          cd build/web
+          zip -r ../../BusCardBook-web.zip .
+          cd ../..
+          ls -la BusCardBook-web.zip
+
+      - name: Upload Web artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: web
+          path: BusCardBook-web.zip
+          if-no-files-found: error
+
+  # ---------------- Release：tag 推送时汇总产物 ----------------
+  release:
+    name: Create GitHub Release
+    needs: [android, ios, macos, windows, linux, web]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: List artifacts
+        run: ls -la dist
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true
