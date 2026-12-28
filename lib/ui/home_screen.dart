@@ -2,10 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../state/vehicle_provider.dart';
-import 'data_drawer.dart';
-import 'import_sheet.dart';
-import 'search_bar.dart';
-import 'vehicle_group_list.dart';
+import '../ui/control_panel.dart';
+import '../ui/data_drawer.dart';
+import '../ui/import_sheet.dart';
+import '../ui/page_width.dart';
+import '../ui/progress_card.dart';
+import '../ui/theme.dart';
+import '../ui/unassigned_bar.dart';
+import '../ui/vehicle_tree.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -21,30 +25,19 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     Future.microtask(() {
-      if (mounted) context.read<VehicleProvider>().load();
+      if (!mounted) return;
+      final p = context.read<VehicleProvider>();
+      if (!p.loaded) p.load();
     });
   }
 
-  void _openImportSheet() {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-      ),
-      builder: (_) => const ImportSheet(),
-    );
-  }
-
-  void _openDrawer() => _scaffoldKey.currentState?.openEndDrawer();
-
   @override
   Widget build(BuildContext context) {
-    final provider = context.watch<VehicleProvider>();
-    final colorScheme = Theme.of(context).colorScheme;
+    final p = context.watch<VehicleProvider>();
+    final scheme = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
 
-    if (!provider.loaded) {
+    if (!p.loaded) {
       return const Scaffold(
         body: Center(child: CircularProgressIndicator()),
       );
@@ -54,125 +47,116 @@ class _HomeScreenState extends State<HomeScreen> {
       key: _scaffoldKey,
       endDrawer: const DataDrawer(),
       floatingActionButton: FloatingActionButton.extended(
-        heroTag: 'import',
-        onPressed: _openImportSheet,
-        icon: const Icon(Icons.paste),
-        label: const Text('导入数据'),
+        heroTag: 'import-fab',
+        onPressed: () => showImportSheet(context),
+        elevation: 3,
+        backgroundColor:
+            isDark ? const Color(0xFF312E81) : const Color(0xFFE0E7FF),
+        foregroundColor: isDark ? const Color(0xFFC7D2FE) : kPrimary,
+        icon: const Icon(Icons.note_add_outlined),
+        label: const Text(
+          '导入数据',
+          style: TextStyle(fontWeight: FontWeight.w800),
+        ),
       ),
       body: RefreshIndicator(
-        onRefresh: () async => provider.load(),
+        onRefresh: () => p.load(),
         child: CustomScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
           slivers: [
             SliverAppBar(
-              expandedHeight: 120,
               pinned: true,
-              backgroundColor: colorScheme.surface,
-              surfaceTintColor: Colors.transparent,
+              toolbarHeight: 64,
               leading: IconButton(
+                tooltip: '菜单',
                 icon: const Icon(Icons.menu),
-                onPressed: _openDrawer,
+                onPressed: () => _scaffoldKey.currentState?.openEndDrawer(),
               ),
               title: Row(
-                mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text('🚌', style: const TextStyle(fontSize: 22)),
-                  const SizedBox(width: 6),
-                  Flexible(
+                  Icon(Icons.directions_bus_filled, color: scheme.primary),
+                  const SizedBox(width: 8),
+                  const Flexible(
                     child: Text(
                       '车迷牌簿',
-                      style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                            fontWeight: FontWeight.bold,
-                          ),
+                      maxLines: 1,
                       overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 7,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: scheme.primaryContainer,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      'V9.5',
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w800,
+                        color: scheme.onPrimaryContainer,
+                      ),
                     ),
                   ),
                 ],
               ),
               actions: [
-                Padding(
-                  padding: const EdgeInsets.only(right: 12),
-                  child: Center(
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                      decoration: BoxDecoration(
-                        color: colorScheme.primaryContainer,
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      child: Text(
-                        '总数 ${provider.totalCount}',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.bold,
-                          color: colorScheme.onPrimaryContainer,
-                        ),
+                Center(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: isDark
+                          ? const Color(0xFF1E3A8A)
+                          : const Color(0xFFEFF6FF),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      '总数 ${p.totalCount}',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: isDark
+                            ? const Color(0xFF93C5FD)
+                            : const Color(0xFF3B82F6),
                       ),
                     ),
                   ),
                 ),
+                const SizedBox(width: 16),
               ],
             ),
-            // 总体进度
             SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-                child: _OverallProgress(
-                  total: provider.totalCount,
-                  shot: provider.shotCount,
-                ),
+              child: PageWidth(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                child: const ProgressCard(),
               ),
             ),
-            // 搜索与筛选
-            SliverToBoxAdapter(
-              child: SearchAndFilterBar(provider: provider),
+            const SliverToBoxAdapter(
+              child: PageWidth(
+                padding: EdgeInsets.fromLTRB(16, 12, 16, 0),
+                child: ControlPanel(),
+              ),
             ),
-            // 分组车辆列表
-            VehicleGroupList(provider: provider),
+            const SliverToBoxAdapter(
+              child: PageWidth(
+                padding: EdgeInsets.fromLTRB(16, 0, 16, 0),
+                child: UnassignedBar(),
+              ),
+            ),
+            const SliverToBoxAdapter(child: SizedBox(height: 4)),
+            const VehicleTree(),
             const SliverToBoxAdapter(child: SizedBox(height: 100)),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _OverallProgress extends StatelessWidget {
-  final int total;
-  final int shot;
-  const _OverallProgress({required this.total, required this.shot});
-
-  @override
-  Widget build(BuildContext context) {
-    final progress = total == 0 ? 0.0 : shot / total;
-    final colorScheme = Theme.of(context).colorScheme;
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text('总体拍摄进度',
-                    style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.bold,
-                        )),
-                Text('$shot / $total',
-                    style: TextStyle(
-                      fontWeight: FontWeight.bold,
-                      color: colorScheme.primary,
-                    )),
-              ],
-            ),
-            const SizedBox(height: 12),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(8),
-              child: LinearProgressIndicator(
-                value: progress,
-                minHeight: 10,
-                backgroundColor: colorScheme.surfaceContainerHighest,
-              ),
-            ),
           ],
         ),
       ),

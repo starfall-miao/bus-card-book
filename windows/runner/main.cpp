@@ -27,7 +27,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   FlutterWindow window(project);
   Win32Window::Point origin(10, 10);
   Win32Window::Size size(1280, 720);
-  if (!window.Create(L"bus_card_book", origin, size)) {
+  if (!window.Create(L"\u8F66\u8FF7\u724C\u7C3F", origin, size)) {
     return EXIT_FAILURE;
   }
   window.SetQuitOnClose(true);

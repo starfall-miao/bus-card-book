@@ -1,5 +1,6 @@
-/// 车辆数据模型 + 拍摄状态机
-/// 与原 HTML 版本的 localStorage(`busData_v6`) 字段保持一致，便于数据互通。
+/// 车辆数据模型（对齐「车迷牌簿 V9.5」）
+///
+/// 与 9.5 版 HTML 的 localStorage (`busData_v9`) 字段完全一致，便于数据互通。
 library;
 
 const List<String> statusList = [
@@ -12,10 +13,15 @@ const List<String> statusList = [
 /// 状态对应的主题色（供 UI 使用）
 enum StatusColor { gray, green, amber, red }
 
+String _s(dynamic v, String fallback) {
+  final s = v?.toString();
+  return (s == null || s.isEmpty) ? fallback : s;
+}
+
 class Vehicle {
   final String id;
   final String idCode; // 自编号
-  final String plate; // 车牌（唯一键）
+  final String plate; // 车牌
   final String route; // 线路
   final String model; // 车型
   final String company; // 公司
@@ -42,13 +48,32 @@ class Vehicle {
         idCode: '-',
         plate: '',
         route: '待分配',
-        model: '未分类车型',
+        model: '未分类',
         company: '未知公司',
-        region: '未分类地区',
+        region: '未分类',
         remark: '',
         status: statusList.first,
         adInfo: '',
       );
+
+  /// 兼容 9.5 / 旧版 JSON 字段；空字段按 9.5 normalizeVehicle 规则补默认值
+  factory Vehicle.fromJson(Map<String, dynamic> j) {
+    final rawStatus = j['status'];
+    return Vehicle(
+      id: _s(j['id'], genId()),
+      idCode: _s(j['idCode'], '-'),
+      plate: _s(j['plate'], ''),
+      route: _s(j['route'], '待分配'),
+      model: _s(j['model'], '未分类'),
+      company: _s(j['company'], '未知公司'),
+      region: _s(j['region'], '未分类'),
+      remark: _s(j['remark'], ''),
+      status: rawStatus is String && statusList.contains(rawStatus)
+          ? rawStatus
+          : statusList.first,
+      adInfo: _s(j['adInfo'], ''),
+    );
+  }
 
   Vehicle copyWith({
     String? id,
@@ -89,19 +114,15 @@ class Vehicle {
         'adInfo': adInfo,
       };
 
-  /// 兼容原 HTML 版本字段（id 为字符串，status 需校验合法性）
-  factory Vehicle.fromJson(Map<String, dynamic> j) => Vehicle(
-        id: (j['id'] ?? genId()).toString(),
-        idCode: (j['idCode'] ?? '-').toString(),
-        plate: (j['plate'] ?? '').toString(),
-        route: (j['route'] ?? '').toString(),
-        model: (j['model'] ?? '').toString(),
-        company: (j['company'] ?? '').toString(),
-        region: (j['region'] ?? '').toString(),
-        remark: (j['remark'] ?? '').toString(),
-        status: statusList.contains(j['status']) ? j['status'] as String : statusList.first,
-        adInfo: (j['adInfo'] ?? '').toString(),
-      );
+  /// 9.5 唯一键：自编号（没有则用车牌）+ 地区，避免不同地区同自编号误合并
+  String get uniqueKey {
+    final idc = (idCode.isNotEmpty && idCode != '-') ? idCode : plate;
+    final regionKey =
+        (region.isNotEmpty && region != '未分类' && region != '未分类地区')
+            ? region
+            : '';
+    return '$idc|$regionKey';
+  }
 
   /// 是否已经拍摄过（非"未拍"）
   bool get isShot => status != statusList.first;
@@ -121,13 +142,7 @@ class Vehicle {
 }
 
 String genId() {
-  return DateTime.now().microsecondsSinceEpoch.toRadixString(36) +
-      (DateTime.now().microsecond % 1000).toString().padLeft(3, '0');
-}
-
-/// 推进到下一个状态，返回 (新状态, 是否需要输入广告内容)
-(String, bool) nextStatus(String current) {
-  final idx = statusList.indexOf(current);
-  final next = statusList[(idx + 1) % statusList.length];
-  return (next, next == '已拍广告');
+  final ts = DateTime.now().microsecondsSinceEpoch.toRadixString(36);
+  final us = (DateTime.now().microsecond % 1000).toString().padLeft(3, '0');
+  return 'v$ts$us';
 }

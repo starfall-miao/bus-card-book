@@ -1,85 +1,223 @@
-/// 维基/表格数据解析器 —— 从原 HTML 版本逐条移植
-/// 负责：公司字典映射、车型分公司后缀提取、制表符表格解析、自由文本解析、广告识别
+/// 数据解析 / 合并 / 修复 —— 逐条移植「车迷牌簿 V9.5」
 library;
 
 import '../model/vehicle.dart';
-
-const Map<String, String> companyDict = {
-  '一汽': '广州市一汽巴士有限公司',
-  '二汽': '广州市第二巴士有限公司',
-  '二巴': '广州市第二巴士有限公司',
-  '珍宝': '广州珍宝巴士有限公司',
-  '白马': '广州市白马巴士有限公司',
-  '新穗': '广州新穗巴士有限公司',
-  '马会': '广州马会巴士有限公司',
-  '番广': '广州市番广客运有限公司',
-  '番禺': '广州市番禺区公共汽车有限公司',
-  '南沙交通': '广州南沙交通发展有限公司',
-  '南沙巴士': '广州巴士集团南沙巴士有限公司',
-  '花都恒通': '广州花都恒通客运发展有限公司',
-  '花都公汽': '广州市花都公共汽车有限公司',
-  '增城': '广州巴士集团有限公司增城分公司',
-  '从化': '广州市从化公共汽车有限公司',
-  '顺途': '广州顺途公共汽车有限公司',
-  '东部': '深圳东部公交',
-  '深巴': '深圳巴士集团',
-  '西部': '深圳西部公汽',
-  '九巴': '香港九龙巴士(九巴)',
-  '城巴': '香港城巴',
-  '新福利': '澳门新福利',
-  '澳巴': '澳门澳巴',
-};
-
-const List<String> branchKeywords = ['一分', '二分', '三分', '四分', '五分', '六分', '电车', '自动'];
-
-const List<String> adKeywords = [
-  '广告', '东鹏', '红牛', '百岁山', '车身', '涂装', '广告画', '特饮', '续画',
-];
+import 'company_data.dart';
 
 final RegExp _idRegex = RegExp(
   r'[A-Z0-9]{1,3}-[A-Z0-9]{3,5}|[A-Z]{1,2}[0-9]{3,5}|\b[0-9]{4}\b',
   caseSensitive: false,
 );
+final RegExp _plateRegex =
+    RegExp(r'([粤][A-Z][·]?[A-Z0-9]{4,6}(?:港|澳)?)', caseSensitive: false);
+final RegExp _plateLoose = RegExp(r'([粤][A-Z][·]?)', caseSensitive: false);
 final RegExp _dateRe = RegExp(r'^\d{4}-\d{2}-\d{2}$');
-final RegExp _plateCn = RegExp(r'粤[A-Z]\s*·?\s*[A-Z0-9]+(?:港|澳)?', caseSensitive: false);
-final RegExp _plateM = RegExp(r'\bM[A-Z]\s*[0-9]{2,4}(?:-[0-9]{2,4})?\b', caseSensitive: false);
-final RegExp _plateGeneric = RegExp(r'\b[A-Z]{2,3}\s*[0-9]{1,4}\b', caseSensitive: false);
-final RegExp _routeExplicit = RegExp(
-  r'([A-Z0-9]+路[A-Z]*|高峰专线[0-9]+|高快巴士[0-9]+|e巴士[A-Z0-9]+|M[0-9]+|E[0-9]+|B[0-9]+|K[0-9]+|夜[0-9]+路)',
+// 自由文本里的线路：123路 / M1 / E2 / B3 / 夜5路
+final RegExp _freeRouteRe = RegExp(
+  r'([A-Z0-9]+路[A-Z]*|M[0-9]+|E[0-9]+|B[0-9]+|夜[0-9]+路)',
   caseSensitive: false,
 );
-final RegExp _routeCol = RegExp(
-  r'([A-Z0-9]+路[A-Z]*|高峰专线|高快巴士|e巴士|M[0-9]+|E[0-9]+|B[0-9]+|^[0-9]{1,3}$)',
-  caseSensitive: false,
-);
-final RegExp _suffixOrg = RegExp(r'[一二三四五]分|[^\s]*车队|[^\s]*队|[^\s]*分公司');
+final RegExp _cjkRe = RegExp('[\u4e00-\u9fff]');
+final RegExp _idCandidateRe = RegExp(r'^[A-Z0-9]{2,8}$', caseSensitive: false);
+final RegExp _splitPunctRe = RegExp(r'[、,，\s]+');
+final RegExp _bracketCompanyRe = RegExp(r'[（(]([^）)]+)[）)]');
+final RegExp _codeOnlyRe = RegExp(r'^[0-9]{1,3}$');
 
-/// 一次导入的解析结果
-class ParseResult {
+/// 未能解析出车牌的行
+class SkippedLine {
+  final int line;
+  final String text;
+  const SkippedLine(this.line, this.text);
+}
+
+/// parseRawText 的结果
+class ParsedText {
   final List<Vehicle> parsed;
+  final List<SkippedLine> skipped;
+  const ParsedText(this.parsed, this.skipped);
+}
+
+/// 解析粘贴的原始文本（支持制表符表格与自由文本，规则与 9.5 完全一致）
+ParsedText parseRawText(
+  String rawText,
+  String finalModel,
+  String finalCompany,
+  String finalRegion,
+) {
+  final parsed = <Vehicle>[];
+  final skipped = <SkippedLine>[];
+  final lines = rawText.split('\n');
+
+  for (var idx = 0; idx < lines.length; idx++) {
+    final line = lines[idx].trim();
+    if (line.isEmpty || line.contains('自编号') || line.contains('车牌')) {
+      continue;
+    }
+
+    var plate = '';
+    var route = '待分配';
+    var idCode = '';
+    var remark = '';
+
+    if (line.contains('\t')) {
+      final cols = line
+          .split('\t')
+          .map((s) => s.trim())
+          .where((s) => s.isNotEmpty)
+          .toList();
+      final plateIdx = cols.indexWhere((c) => _plateRegex.hasMatch(c));
+      if (plateIdx != -1) {
+        plate = normalizePlate(cols[plateIdx]);
+        var idIdx = -1;
+        for (var i = plateIdx - 1; i >= 0; i--) {
+          if (idCode.isEmpty &&
+              _idRegex.hasMatch(cols[i]) &&
+              !_dateRe.hasMatch(cols[i])) {
+            idCode = cols[i];
+            idIdx = i;
+          }
+        }
+        // 策略：① 结构化线路(123路/M1/E2/B3)优先；② 剩余列里 CJK 列当线路名；
+        //       ③ 纯数字/字母列当自编号候选（尤其自编在车牌右侧时）；④ 其余进备注。
+        final plainCols = <String>[];
+        for (var i = plateIdx + 1; i < cols.length; i++) {
+          final c = cols[i];
+          if (c == '现役' || i == idIdx) continue;
+          if (isStructuredRoute(c)) {
+            if (route == '待分配') route = c;
+          } else {
+            plainCols.add(c);
+          }
+        }
+        if (route == '待分配') {
+          final cjkIdx = plainCols.indexWhere(
+            (c) => _cjkRe.hasMatch(c) && !isCompanyText(c) && !isRemarkText(c),
+          );
+          if (cjkIdx != -1) {
+            route = plainCols[cjkIdx];
+            plainCols.removeAt(cjkIdx);
+          }
+        }
+        if (idCode.isEmpty && plainCols.isNotEmpty) {
+          final idIdx2 =
+              plainCols.indexWhere((c) => _idCandidateRe.hasMatch(c));
+          if (idIdx2 != -1) {
+            idCode = plainCols[idIdx2];
+            plainCols.removeAt(idIdx2);
+          }
+        }
+        if (plainCols.isNotEmpty) remark = plainCols.join('、');
+      }
+    } else {
+      var restStr = line;
+      var pm = _plateRegex.firstMatch(restStr);
+      if (pm == null) {
+        pm = _plateLoose.firstMatch(restStr);
+        if (pm == null) {
+          skipped.add(SkippedLine(idx + 1, line));
+          continue;
+        }
+      }
+      final pmText = pm.group(0)!;
+      plate = normalizePlate(pmText);
+      restStr = restStr.replaceFirst(pmText, ' ');
+
+      final im = _idRegex.firstMatch(restStr);
+      // 修复：M123/E45/B7 这类是线路不是自编号，不能抓成 idCode
+      if (im != null &&
+          !im.group(0)!.startsWith('20') &&
+          !isStructuredRoute(im.group(0)!)) {
+        idCode = im.group(0)!.trim();
+        restStr = restStr.replaceFirst(im.group(0)!, ' ');
+      }
+
+      final rm = _freeRouteRe.firstMatch(restStr);
+      if (rm != null) {
+        route = rm.group(0)!.trim();
+        restStr = restStr.replaceFirst(rm.group(0)!, ' ');
+      } else {
+        final words = restStr.split(RegExp(r'\s+'));
+        for (final w in words) {
+          if (_codeOnlyRe.hasMatch(w)) {
+            route = w;
+            restStr = restStr.replaceFirst(w, ' ');
+            break;
+          }
+        }
+      }
+
+      final rawRemain = restStr.replaceAll(_splitPunctRe, ' ').trim();
+      if (route == '待分配' &&
+          rawRemain.isNotEmpty &&
+          !isCompanyText(rawRemain) &&
+          !isRemarkText(rawRemain) &&
+          rawRemain.length <= 12 &&
+          !RegExp(r'[，,。.！!？?]').hasMatch(rawRemain)) {
+        route = rawRemain;
+        remark = '';
+      } else {
+        remark = rawRemain;
+      }
+    }
+
+    if (plate.isEmpty) {
+      skipped.add(SkippedLine(idx + 1, line));
+      continue;
+    }
+
+    // 按车牌字母自动识别城市/地区（用户未指定地区时生效）
+    var region = finalRegion.isEmpty ? '未分类' : finalRegion;
+    if (finalRegion.isEmpty || finalRegion == '未分类') {
+      final fromPlate = regionFromPlate(plate);
+      if (fromPlate.isNotEmpty) region = fromPlate;
+    }
+
+    parsed.add(Vehicle(
+      id: genId(),
+      idCode: idCode.isEmpty ? '-' : idCode,
+      plate: plate,
+      route: route,
+      model: finalModel.isEmpty ? '未分类' : finalModel,
+      company: finalCompany.isEmpty ? '未知公司' : finalCompany,
+      region: region,
+      remark: remark,
+      status: statusList.first,
+      adInfo: '',
+    ));
+  }
+
+  return ParsedText(parsed, skipped);
+}
+
+/// 一次导入的预处理结果（车型/公司输入已处理 + 解析结果）
+class PreparedImport {
+  final List<Vehicle> parsed;
+  final List<SkippedLine> skipped;
   final String model;
   final String company;
   final String region;
-  ParseResult(this.parsed, this.model, this.company, this.region);
+
+  const PreparedImport({
+    required this.parsed,
+    required this.skipped,
+    required this.model,
+    required this.company,
+    required this.region,
+  });
 }
 
-/// 解析粘贴的多行文本
-ParseResult parseImportText({
+/// 导入前的统一处理：车型括号里的公司补进公司字段 → 公司名映射 → 解析
+PreparedImport prepareImport({
   required String rawText,
   required String importRegion,
   required String importCompany,
   required String importModel,
 }) {
-  final lines = rawText.split('\n');
-  final parsed = <Vehicle>[];
+  var finalModel = importModel.trim();
+  var finalCompany = importCompany.trim();
+  final region = importRegion.trim();
 
-  String finalModel = importModel.trim();
-  String finalCompany = importCompany.trim();
-
-  if (companyDict[finalCompany] != null) finalCompany = companyDict[finalCompany]!;
-
-  // 从车型中提取括号内的分公司信息
-  final compMatch = RegExp(r'[（(]([^）)]+)[）)]').firstMatch(finalModel);
+  final compMatch = _bracketCompanyRe.firstMatch(finalModel);
   if (compMatch != null) {
     final extracted = compMatch.group(1)!.trim();
     finalModel = finalModel.replaceFirst(compMatch.group(0)!, '').trim();
@@ -88,168 +226,215 @@ ParseResult parseImportText({
     } else if (!finalCompany.contains(extracted)) {
       finalCompany = '$finalCompany $extracted';
     }
-  } else {
-    for (final kw in branchKeywords) {
-      if (finalModel.endsWith(kw)) {
-        finalModel = finalModel.replaceFirst(kw, '').trim();
-        if (finalCompany.isEmpty) {
-          finalCompany = kw;
-        } else if (!finalCompany.contains(kw)) {
-          finalCompany = '$finalCompany $kw';
-        }
-        break;
-      }
-    }
   }
+  finalCompany = mapCompany(finalCompany);
 
-  for (String line in lines) {
-    line = line.trim();
-    if (line.isEmpty || line.contains('自编号') || line.contains('车牌') || line.contains('资料最后')) {
-      continue;
-    }
-
-    String plate = '', route = '待分配', idCode = '', remark = '';
-
-    if (line.contains('\t')) {
-      final cols = line.split('\t').map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
-      int plateIdx = -1;
-
-      for (int idx = 0; idx < cols.length; idx++) {
-        final col = cols[idx];
-        if (plateIdx == -1 &&
-            (col.contains('粤') ||
-                RegExp(r'^[A-Z]{2,3}\s*[0-9]').hasMatch(col) ||
-                RegExp(r'^M[A-Z]', caseSensitive: false).hasMatch(col))) {
-          plate = col.replaceAll('·', '').toUpperCase();
-          plateIdx = idx;
-        }
-      }
-
-      if (plateIdx != -1) {
-        for (int i = plateIdx - 1; i >= 0; i--) {
-          final col = cols[i];
-          if (idCode.isEmpty && _idRegex.hasMatch(col) && !_dateRe.hasMatch(col)) {
-            idCode = col;
-          }
-        }
-        for (int i = plateIdx + 1; i < cols.length; i++) {
-          final col = cols[i];
-          if (route == '待分配' && col != '现役' && !_dateRe.hasMatch(col)) {
-            if (_routeCol.hasMatch(col)) route = col;
-          }
-          if (i == cols.length - 1 && col != '现役' && col != route) {
-            remark = col;
-          }
-        }
-      }
-    } else {
-      String restStr = line;
-      Match? plateMatch = _plateCn.firstMatch(restStr);
-      plateMatch ??= _plateM.firstMatch(restStr);
-      plateMatch ??= _plateGeneric.firstMatch(restStr);
-      if (plateMatch == null) continue;
-
-      plate = plateMatch.group(0)!.replaceAll('·', '').toUpperCase();
-      final plateIndex = line.indexOf(plateMatch.group(0)!);
-      restStr = restStr.replaceFirst(plateMatch.group(0)!, ' ');
-
-      final idMatch = _idRegex.firstMatch(restStr);
-      if (idMatch != null &&
-          !idMatch.group(0)!.startsWith('20') &&
-          !_dateRe.hasMatch(idMatch.group(0)!)) {
-        idCode = idMatch.group(0)!.trim();
-        restStr = restStr.replaceFirst(idMatch.group(0)!, ' ');
-      }
-
-      final routeMatch = _routeExplicit.firstMatch(restStr);
-      if (routeMatch != null) {
-        route = routeMatch.group(0)!.trim();
-        restStr = restStr.replaceFirst(routeMatch.group(0)!, ' ');
-      } else {
-        final words = restStr.split(RegExp(r'\s+'));
-        for (final w in words) {
-          if (RegExp(r'^[0-9]{1,3}$').hasMatch(w)) {
-            final numIndex = line.indexOf(w);
-            if (numIndex > plateIndex) route = w;
-            restStr = restStr.replaceFirst(w, ' ');
-            break;
-          }
-        }
-      }
-
-      restStr = restStr.replaceAll(_suffixOrg, ' ');
-      remark = restStr
-          .replaceAll(RegExp(r'20\d{2}-\d{2}-\d{2}'), '')
-          .replaceAll(RegExp(r'20\d{2}\.\d{2}'), '')
-          .replaceAll(RegExp(r'现役|退役'), '')
-          .replaceAll(RegExp(r'[、,，\s]+'), ' ')
-          .trim();
-    }
-
-    if (plate.isNotEmpty) {
-      parsed.add(Vehicle(
-        id: genId(),
-        idCode: idCode.isEmpty ? '-' : idCode,
-        plate: plate,
-        route: route,
-        model: finalModel.isEmpty ? '未分类车型' : finalModel,
-        company: finalCompany.isEmpty ? '未知公司' : finalCompany,
-        region: importRegion.isEmpty ? '未分类地区' : importRegion,
-        remark: remark,
-        status: statusList.first,
-        adInfo: '',
-      ));
-    }
-  }
-
-  return ParseResult(parsed, finalModel, finalCompany, importRegion);
+  final text = parseRawText(rawText, finalModel, finalCompany, region);
+  return PreparedImport(
+    parsed: text.parsed,
+    skipped: text.skipped,
+    model: finalModel,
+    company: finalCompany,
+    region: region,
+  );
 }
 
-/// 智能合并统计
-class MergeStats {
+/// 预览行：准备写入的车辆 + 新增/更新标记
+class ImportRow {
+  final Vehicle vehicle;
+  final bool isNew;
+  const ImportRow(this.vehicle, this.isNew);
+}
+
+/// 导入预览（与真正合并共用同一套解析结果）
+class ImportPreview {
+  final PreparedImport prepared;
+  final List<ImportRow> rows;
+  final int added;
+  final int updated;
+  final int statusKept;
+  final int unassigned;
+
+  const ImportPreview({
+    required this.prepared,
+    required this.rows,
+    required this.added,
+    required this.updated,
+    required this.statusKept,
+    required this.unassigned,
+  });
+
+  int get parsedCount => prepared.parsed.length;
+  int get skippedCount => prepared.skipped.length;
+}
+
+ImportPreview buildImportPreview(
+  PreparedImport prepared,
+  Map<String, String> existingStatusByKey,
+) {
+  var added = 0;
+  var updated = 0;
+  var statusKept = 0;
+  var unassigned = 0;
+  final rows = <ImportRow>[];
+  for (final v in prepared.parsed) {
+    final existingStatus = existingStatusByKey[v.uniqueKey];
+    final isNew = existingStatus == null;
+    if (isNew) {
+      added++;
+    } else {
+      updated++;
+      if (existingStatus != '未拍') statusKept++;
+    }
+    if (v.route == '待分配') unassigned++;
+    rows.add(ImportRow(v, isNew));
+  }
+  return ImportPreview(
+    prepared: prepared,
+    rows: rows,
+    added: added,
+    updated: updated,
+    statusKept: statusKept,
+    unassigned: unassigned,
+  );
+}
+
+/// 合并统计
+class MergeResult {
   int added = 0;
   int updated = 0;
-  int reset = 0;
+  int statusKept = 0;
 }
 
-/// 将解析结果智能合并到现有列表，返回新列表与统计
-List<Vehicle> smartMerge(List<Vehicle> existing, List<Vehicle> incoming, MergeStats stats) {
-  final map = <String, Vehicle>{for (final v in existing) v.plate: v};
-
+/// 文本导入合并：按唯一键合并，保留原拍摄进度与广告内容
+List<Vehicle> mergeTextImport(
+  List<Vehicle> existing,
+  List<Vehicle> incoming,
+  MergeResult stats,
+) {
+  final map = <String, Vehicle>{for (final v in existing) v.uniqueKey: v};
   for (final p in incoming) {
-    final old = map[p.plate];
+    final key = p.uniqueKey;
+    final old = map[key];
     if (old == null) {
-      map[p.plate] = p;
+      map[key] = p;
       stats.added++;
     } else {
-      String newStatus = old.status;
-      String newAdInfo = old.adInfo;
-      // 判定新数据是否含广告：解析出的 remark 里带广告关键词/年份
-      final pHasAd =
-          p.remark.isNotEmpty && (adKeywords.any((k) => p.remark.contains(k)) || RegExp(r'202[0-9]').hasMatch(p.remark));
-
-      if (!pHasAd) {
-        newAdInfo = '';
-        if (old.status == '已拍广告') {
-          newStatus = statusList.first;
-          stats.reset++;
-        }
-      } else {
-        if (old.status == '已拍原色') {
-          newStatus = statusList.first;
-          stats.reset++;
-        }
-        newAdInfo = p.remark;
-      }
-
-      map[p.plate] = p.copyWith(id: old.id, status: newStatus, adInfo: newAdInfo);
-
-      final infoChanged = old.route != p.route ||
-          old.remark != p.remark ||
-          old.company != p.company ||
-          old.model != p.model;
-      if (infoChanged || newStatus != old.status) stats.updated++;
+      if (old.status != '未拍') stats.statusKept++;
+      map[key] = p.copyWith(
+        id: old.id,
+        status: old.status,
+        adInfo: old.adInfo,
+        remark: p.remark.isEmpty ? old.remark : p.remark,
+      );
+      stats.updated++;
     }
   }
   return map.values.toList();
+}
+
+/// JSON 导入合并：若本地已拍摄、导入的是未拍，则保留本地进度
+List<Vehicle> mergeJsonImport(
+  List<Vehicle> existing,
+  List<Vehicle> incoming,
+  MergeResult stats,
+) {
+  final map = <String, Vehicle>{for (final v in existing) v.uniqueKey: v};
+  for (final v in incoming) {
+    final key = v.uniqueKey;
+    final old = map[key];
+    if (old == null) {
+      map[key] = v;
+      stats.added++;
+    } else {
+      if (old.status != '未拍' && v.status == '未拍') {
+        stats.statusKept++;
+        map[key] = v.copyWith(
+          id: old.id,
+          status: old.status,
+          adInfo: old.adInfo.isNotEmpty ? old.adInfo : v.adInfo,
+          remark: v.remark.isNotEmpty ? v.remark : old.remark,
+        );
+      } else {
+        map[key] = v.copyWith(id: old.id);
+      }
+      stats.updated++;
+    }
+  }
+  return map.values.toList();
+}
+
+/// 自动备份恢复合并：本地未拍而备份已拍时取备份的记录，其余保留本地
+List<Vehicle> mergeBackup(
+  List<Vehicle> existing,
+  List<Vehicle> backup,
+  MergeResult stats,
+) {
+  final map = <String, Vehicle>{for (final v in existing) v.uniqueKey: v};
+  for (final v in backup) {
+    final key = v.uniqueKey;
+    final old = map[key];
+    if (old == null) {
+      map[key] = v;
+      stats.added++;
+    } else {
+      if (old.status == '未拍' && v.status != '未拍') {
+        map[key] = v.copyWith(id: old.id);
+      } else {
+        map[key] = old;
+      }
+      stats.updated++;
+    }
+  }
+  return map.values.toList();
+}
+
+/// 一键修复历史数据的结果
+class RepairOutcome {
+  final List<Vehicle> vehicles;
+  final int fixed;
+  const RepairOutcome(this.vehicles, this.fixed);
+}
+
+/// 一键修复：剥离车型括号里的公司、映射公司名、补默认值
+RepairOutcome repairVehicles(List<Vehicle> source) {
+  var fixedCount = 0;
+  final out = <Vehicle>[];
+  for (final v in source) {
+    var changed = false;
+    var newModel = v.model;
+    var newCompany = v.company;
+
+    final compMatch = _bracketCompanyRe.firstMatch(newModel);
+    if (compMatch != null) {
+      final extracted = compMatch.group(1)!.trim();
+      newModel = newModel.replaceFirst(compMatch.group(0)!, '').trim();
+      if (newCompany.isEmpty ||
+          newCompany == '未知' ||
+          newCompany == '未知公司') {
+        newCompany = extracted;
+      } else if (!newCompany.contains(extracted)) {
+        newCompany = '$newCompany $extracted';
+      }
+      changed = true;
+    }
+
+    newCompany = newCompany.replaceAll(RegExp(r'[（(].*?[）)]'), '').trim();
+    final mapped = mapCompany(newCompany);
+    if (mapped.isNotEmpty && mapped != newCompany) {
+      newCompany = mapped;
+      changed = true;
+    }
+    if (newCompany.isEmpty) {
+      newCompany = '未知公司';
+      changed = true;
+    }
+
+    if (changed) fixedCount++;
+    out.add(v.copyWith(
+      model: newModel.isEmpty ? '未分类' : newModel,
+      company: newCompany,
+    ));
+  }
+  return RepairOutcome(out, fixedCount);
 }

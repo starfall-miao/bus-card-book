@@ -1,11 +1,11 @@
 {
-    "name": "bus_card_book",
-    "short_name": "bus_card_book",
+    "name": "车迷牌簿 V9.5",
+    "short_name": "车迷牌簿",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "background_color": "#F8FAFC",
+    "theme_color": "#6366F1",
+    "description": "车迷牌簿 V9.5 — 公交/巴士拍摄牌簿管理",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [
