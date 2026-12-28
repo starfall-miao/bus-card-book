@@ -41,6 +41,12 @@ void main() {
     p.expandAll();
     expect(p.treeEntries.where((e) => e.isLeaf).length, 3);
 
+    // 切换分组方式会清空展开状态（与 9.5 一致）
+    p.setGroupBy(GroupBy.model);
+    expect(p.treeEntries.where((e) => e.isLeaf), isEmpty);
+    expect(p.levelFields, ['region', 'model', 'route']);
+    p.setGroupBy(GroupBy.route);
+
     // 状态筛选（多选 OR）
     p.toggleStatusFilter('未拍');
     expect(p.filteredVehicles.length, 3);

@@ -321,8 +321,11 @@ class VehicleProvider extends ChangeNotifier {
   void setGroupBy(GroupBy g) {
     if (g == _groupBy) return;
     _groupBy = g;
+    // 9.5：切换分组方式时清空展开状态（树结构变了，旧路径失效）
+    _expanded.clear();
     _invalidate();
     notifyListeners();
+    unawaited(_persistExpanded());
   }
 
   void setSortBy(SortBy s) {
